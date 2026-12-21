@@ -18,7 +18,7 @@ from app.models.domain import Domain, DomainMember
 from app.models.link import Link
 from app.models.user import User
 from app.schemas.domain import DomainCreate, DomainDeletionImpact, DomainOut
-from app.services import cloudflare
+from app.services import cloudflare, domain_billing
 from app.services.billing import user_has_cloud_entitlement
 
 logger = logging.getLogger(__name__)
@@ -26,8 +26,8 @@ logger = logging.getLogger(__name__)
 
 async def create_domain(db: AsyncSession, user: User, body: DomainCreate) -> DomainOut:
     """Add a custom domain for a user. Raises 409 if already taken."""
-    await _ensure_domain_entitlement(db, user)
     domain_name = body.domain.lower().strip()
+    await _ensure_domain_entitlement(db, user, domain_name)
     if domain_name == settings.default_domain:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -224,7 +224,7 @@ async def delete_domain(db: AsyncSession, domain_id: str, user_id: str) -> None:
     await db.delete(domain)
 
 
-async def _ensure_domain_entitlement(db: AsyncSession, user: User) -> None:
+async def _ensure_domain_entitlement(db: AsyncSession, user: User, domain_name: str) -> None:
     if user.is_admin:
         return
     if settings.require_verified_email and not user.is_verified:
@@ -234,13 +234,19 @@ async def _ensure_domain_entitlement(db: AsyncSession, user: User) -> None:
         )
     if not settings.cloud_mode:
         return
-    current_domains = await db.scalar(select(func.count(Domain.id)).where(Domain.user_id == user.id)) or 0
-    if current_domains < settings.free_custom_domains:
+    if await domain_billing.free_domains_in_use(db, user.id) < settings.free_custom_domains:
+        return
+    # A one-time purchase covers this name for this account, also after a removal.
+    if await domain_billing.has_paid_purchase(db, user.id, domain_name):
         return
     if not await user_has_cloud_entitlement(db, user):
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="A Brev Cloud entitlement is required for additional custom domains",
+            detail=(
+                "This domain needs a one-time purchase before it can be added"
+                if domain_billing.is_configured()
+                else "A Brev Cloud entitlement is required for additional custom domains"
+            ),
         )
 
 

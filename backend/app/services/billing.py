@@ -25,6 +25,8 @@ SUPPORTED_NON_PAYMENT_EVENTS = {
     "checkout.session.expired": "expired",
     "payment_intent.payment_failed": "failed",
 }
+# Delayed payment methods complete as unpaid and succeed later.
+DOMAIN_PAID_EVENTS = {"checkout.session.completed", "checkout.session.async_payment_succeeded"}
 
 
 async def get_or_create_subscription(db: AsyncSession, user: User) -> Subscription:
@@ -222,6 +224,9 @@ async def handle_stripe_webhook(db: AsyncSession, request: Request) -> dict[str,
         event = stripe.Webhook.construct_event(payload, signature, settings.stripe_webhook_secret)
     except Exception:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Stripe signature")
+    # stripe>=16 returns a StripeObject, which is no longer a dict.
+    if not isinstance(event, dict):
+        event = event.to_dict()
 
     event_id = event.get("id")
     event_type = event.get("type")
@@ -235,10 +240,16 @@ async def handle_stripe_webhook(db: AsyncSession, request: Request) -> dict[str,
     data = event.get("data", {}).get("object", {})
     outcome = "ignored"
     reason = None
-    if event_type == "checkout.session.completed":
+    from app.services import domain_billing  # imports this module
+
+    if event_type in DOMAIN_PAID_EVENTS and domain_billing.is_domain_session(data):
+        outcome, reason = await domain_billing.apply_paid_session(db, data)
+    elif event_type == "checkout.session.completed":
         outcome, reason = await _apply_checkout_completed(db, data)
     elif event_type in SUPPORTED_NON_PAYMENT_EVENTS:
-        await _mark_non_payment_event(db, data, SUPPORTED_NON_PAYMENT_EVENTS[event_type])
+        state = SUPPORTED_NON_PAYMENT_EVENTS[event_type]
+        if not await domain_billing.mark_non_payment(db, data, state):
+            await _mark_non_payment_event(db, data, state)
         outcome = "ignored"
     # Subscription events are intentionally only recorded as ignored. They are
     # not part of the one-time Cloud access flow.
