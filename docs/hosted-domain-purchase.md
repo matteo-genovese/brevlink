@@ -81,3 +81,6 @@ event never downgrades a paid order.
   Stripe's answer) is retried with the same idempotency key for 23 hours. After
   that it fails closed and asks the user to contact support.
 - Refunds and disputes have no automatic effect (see above).
+- A payment that completes after the account was deleted is recorded as a
+  `rejected` event and grants nothing. Refund it manually.
+- Downgrading migration `0014` drops the orders. Back up `domain_purchases` first.

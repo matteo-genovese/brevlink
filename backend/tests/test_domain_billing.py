@@ -284,7 +284,7 @@ def test_free_quota_and_cloud_access_still_avoid_paying(client, stripe_mock, mon
 
 def test_account_deletion_anonymizes_domain_purchases(client, stripe_mock):
     from app.core.database import async_session
-    from app.models.billing import DomainPurchase
+    from app.models.billing import CheckoutGuard, DomainPurchase, StripeEvent
     from sqlalchemy import select
 
     headers, _ = _user(client, "leaver@example.com")
@@ -294,13 +294,21 @@ def test_account_deletion_anonymizes_domain_purchases(client, stripe_mock):
                               json={"current_password": PASSWORD, "confirmation": "DELETE"})
     assert response.status_code == 200, response.text
 
+    late = _deliver(client, _session_event(stripe_mock["created"][0], "cs_test_1", event_id="evt_leaver_late"))
+    assert late.status_code == 200, late.text
+
     async def rows():
         async with async_session() as db:
-            return (await db.scalars(select(DomainPurchase))).all()
+            purchases = (await db.scalars(select(DomainPurchase))).all()
+            guards = (await db.scalars(select(CheckoutGuard))).all()
+            late_event = await db.scalar(select(StripeEvent).where(StripeEvent.stripe_event_id == "evt_leaver_late"))
+            return purchases, guards, late_event
 
-    [row] = client.portal.call(rows)
+    [row], guards, late_event = client.portal.call(rows)
     assert row.user_id is None and row.stripe_customer_id is None and row.checkout_url is None
     assert row.stripe_checkout_session_id.startswith("anonymous_") and row.status == "paid"
+    assert guards == []
+    assert late_event is not None and late_event.status == "rejected"
 
 
 def test_issued_checkout_keeps_its_price_after_rotation(client, stripe_mock, monkeypatch):

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 
 import dns.resolver
 from sqlalchemy import case, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fastapi import HTTPException, status
@@ -52,7 +53,14 @@ async def create_domain(db: AsyncSession, user: User, body: DomainCreate) -> Dom
         verification_dns_name=f"_brev.{domain_name}",
     )
     db.add(domain)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        # A simultaneous request registered the name after the check above.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Domain already registered",
+        ) from None
     await db.refresh(domain)
 
     # Cloudflare for SaaS: the hostname has to exist there before the customer

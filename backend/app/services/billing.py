@@ -17,6 +17,7 @@ from app.models.billing import CheckoutGuard, CloudEntitlement, CloudPurchase, S
 from app.models.subscription import Subscription
 from app.models.user import User
 from app.schemas.billing import BillingStatus
+from app.services.stripe_objects import as_dict
 
 ACTIVE_STATUSES = {"active", "trialing", "paid"}
 ONE_TIME_ENTITLEMENT_KEY = "cloud"
@@ -128,7 +129,7 @@ async def create_checkout_session(db: AsyncSession, user: User) -> str:
             guard.session_id = prior.stripe_checkout_session_id
     if guard.session_id:
         try:
-            existing = stripe.checkout.Session.retrieve(guard.session_id)
+            existing = as_dict(stripe.checkout.Session.retrieve(guard.session_id))
         except stripe.StripeError:
             raise HTTPException(status_code=502, detail="Could not confirm the previous checkout. Retry or contact support; do not pay again")
         if existing.get("payment_status") == "paid" or existing.get("status") == "complete":
@@ -160,7 +161,7 @@ async def create_checkout_session(db: AsyncSession, user: User) -> str:
     )
     customer_id = legacy_subscription.stripe_customer_id if legacy_subscription else None
     try:
-        session = stripe.checkout.Session.create(
+        session = as_dict(stripe.checkout.Session.create(
             idempotency_key=f"cloud-checkout-{user.id}-{guard.attempt_id}",
             mode="payment",
             line_items=[{"price": settings.stripe_price_id, "quantity": 1}],
@@ -170,7 +171,7 @@ async def create_checkout_session(db: AsyncSession, user: User) -> str:
             customer_email=None if customer_id else user.email,
             client_reference_id=str(user.id),
             metadata={"user_id": str(user.id), "price_id": settings.stripe_price_id},
-        )
+        ))
     except stripe.StripeError:
         raise HTTPException(status_code=502, detail="Could not open checkout. Retry or contact support")
     session_id = session.get("id")
@@ -224,9 +225,7 @@ async def handle_stripe_webhook(db: AsyncSession, request: Request) -> dict[str,
         event = stripe.Webhook.construct_event(payload, signature, settings.stripe_webhook_secret)
     except Exception:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Stripe signature")
-    # stripe>=16 returns a StripeObject, which is no longer a dict.
-    if not isinstance(event, dict):
-        event = event.to_dict()
+    event = as_dict(event)
 
     event_id = event.get("id")
     event_type = event.get("type")

@@ -22,14 +22,10 @@ from app.models.user import User
 from app.schemas.billing import DomainPurchaseOut
 from app.services.billing import _lock_checkout_guard as lock_checkout_guard  # shared per-account lock
 from app.services.billing import has_cloud_entitlement
+from app.services.stripe_objects import as_dict
 
 PRODUCT = "custom_domain"
 STALE_ATTEMPT = timedelta(hours=23)
-
-
-def _plain(obj) -> dict:
-    """stripe>=16 returns StripeObject, which is no longer a dict."""
-    return obj if isinstance(obj, dict) else obj.to_dict()
 
 
 def is_configured() -> bool:
@@ -112,7 +108,7 @@ async def create_checkout(db: AsyncSession, user: User, domain_name: str) -> str
         raise HTTPException(status_code=409, detail="An earlier checkout needs investigation. Contact support; do not pay again")
 
     try:
-        session = _plain(stripe.checkout.Session.create(
+        session = as_dict(stripe.checkout.Session.create(
             idempotency_key=f"domain-checkout-{purchase.id}",
             mode="payment",
             line_items=[{"price": purchase.stripe_price_id, "quantity": 1}],
@@ -154,7 +150,7 @@ async def _ensure_purchasable(db: AsyncSession, user: User, domain_name: str) ->
 
 def _reusable_session_url(purchase: DomainPurchase) -> str | None:
     try:
-        existing = _plain(stripe.checkout.Session.retrieve(purchase.stripe_checkout_session_id))
+        existing = as_dict(stripe.checkout.Session.retrieve(purchase.stripe_checkout_session_id))
     except stripe.StripeError:
         raise HTTPException(status_code=502, detail="Could not confirm the previous checkout. Retry or contact support; do not pay again")
     if existing.get("payment_status") == "paid" or existing.get("status") == "complete":
@@ -202,6 +198,11 @@ async def _matching_purchase(db: AsyncSession, session) -> tuple[DomainPurchase 
         return None, "invalid purchase metadata"
     if not session.get("id"):
         return None, "missing checkout session id"
+    purchase = await db.get(DomainPurchase, purchase_id)
+    if purchase is None:
+        return None, "purchase does not exist"
+    if purchase.user_id != user_id:
+        return None, "existing purchase identity does not match event"
     await lock_checkout_guard(db, user_id)
     purchase = await db.get(DomainPurchase, purchase_id, populate_existing=True)
     if purchase is None:
