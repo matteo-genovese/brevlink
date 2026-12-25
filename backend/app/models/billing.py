@@ -1,4 +1,4 @@
-"""Persistent one-time Cloud purchases, entitlements, and Stripe events."""
+"""Persistent one-time Cloud and domain purchases, entitlements, and Stripe events."""
 
 from __future__ import annotations
 
@@ -42,6 +42,44 @@ class CloudPurchase(Base):
 
     user = relationship("User", back_populates="cloud_purchases")
     entitlements = relationship("CloudEntitlement", back_populates="source_purchase")
+
+
+class DomainPurchase(Base):
+    """A one-time Stripe Checkout payment for one hosted custom domain.
+
+    The payment is bound to the account and the domain name, not to a domain
+    row: the account may remove and re-add that name without paying again, and
+    the row only appears once the owner adds the domain after payment.
+    """
+
+    __tablename__ = "domain_purchases"
+    __table_args__ = (
+        Index("ix_domain_purchases_user_domain", "user_id", "domain_name"),
+        Index("ix_domain_purchases_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    domain_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    stripe_price_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Empty only between the persisted attempt and Stripe's answer.
+    stripe_checkout_session_id: Mapped[str | None] = mapped_column(String(255), unique=True, default=None)
+    stripe_payment_intent_id: Mapped[str | None] = mapped_column(String(255), unique=True, default=None)
+    stripe_customer_id: Mapped[str | None] = mapped_column(String(255), default=None)
+    checkout_url: Mapped[str | None] = mapped_column(String(2048), default=None)
+    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+        nullable=False,
+    )
 
 
 class CloudEntitlement(Base):

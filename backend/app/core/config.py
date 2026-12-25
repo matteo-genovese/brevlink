@@ -101,6 +101,11 @@ class Settings(BaseSettings):
     stripe_price_id: str | None = None  # one-time Stripe Price ID
     stripe_success_url: str = "https://brevl.ink/app/dashboard?billing=success"
     stripe_cancel_url: str = "https://brevl.ink/app/dashboard?billing=cancelled"
+    # One-time Price for a single hosted custom domain. Empty disables the
+    # per-domain checkout; the price itself lives only in Stripe.
+    stripe_domain_price_id: str | None = None
+    stripe_domain_success_url: str = "https://brevl.ink/app/dashboard/domains?domain_checkout=success"
+    stripe_domain_cancel_url: str = "https://brevl.ink/app/dashboard/domains?domain_checkout=cancelled"
 
     @property
     def is_production(self) -> bool:

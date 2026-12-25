@@ -220,7 +220,8 @@ verified through Cloudflare, on a real custom hostname.
 - **Cloudflare's Free plan includes 100 custom hostnames per zone.** The risk is
   not cost, it is exhaustion: a bot creating accounts could consume the whole
   allowance and lock real customers out. The defence is the per-account cap -
-  `FREE_CUSTOM_DOMAINS` plus the Brev Cloud entitlement beyond it - and rate
+  `FREE_CUSTOM_DOMAINS` plus the Brev Cloud entitlement or a one-time
+  per-domain purchase beyond it - and rate
   limiting on `POST /api/v1/domains`.
 - The Origin CA certificate has no renewal to schedule and no OCSP responder
   (Caddy logs a harmless "no OCSP stapling" warning at startup).

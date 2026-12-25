@@ -17,6 +17,7 @@ from app.models.billing import CheckoutGuard, CloudEntitlement, CloudPurchase, S
 from app.models.subscription import Subscription
 from app.models.user import User
 from app.schemas.billing import BillingStatus
+from app.services.stripe_objects import as_dict
 
 ACTIVE_STATUSES = {"active", "trialing", "paid"}
 ONE_TIME_ENTITLEMENT_KEY = "cloud"
@@ -25,6 +26,8 @@ SUPPORTED_NON_PAYMENT_EVENTS = {
     "checkout.session.expired": "expired",
     "payment_intent.payment_failed": "failed",
 }
+# Delayed payment methods complete as unpaid and succeed later.
+DOMAIN_PAID_EVENTS = {"checkout.session.completed", "checkout.session.async_payment_succeeded"}
 
 
 async def get_or_create_subscription(db: AsyncSession, user: User) -> Subscription:
@@ -126,7 +129,7 @@ async def create_checkout_session(db: AsyncSession, user: User) -> str:
             guard.session_id = prior.stripe_checkout_session_id
     if guard.session_id:
         try:
-            existing = stripe.checkout.Session.retrieve(guard.session_id)
+            existing = as_dict(stripe.checkout.Session.retrieve(guard.session_id))
         except stripe.StripeError:
             raise HTTPException(status_code=502, detail="Could not confirm the previous checkout. Retry or contact support; do not pay again")
         if existing.get("payment_status") == "paid" or existing.get("status") == "complete":
@@ -158,7 +161,7 @@ async def create_checkout_session(db: AsyncSession, user: User) -> str:
     )
     customer_id = legacy_subscription.stripe_customer_id if legacy_subscription else None
     try:
-        session = stripe.checkout.Session.create(
+        session = as_dict(stripe.checkout.Session.create(
             idempotency_key=f"cloud-checkout-{user.id}-{guard.attempt_id}",
             mode="payment",
             line_items=[{"price": settings.stripe_price_id, "quantity": 1}],
@@ -168,7 +171,7 @@ async def create_checkout_session(db: AsyncSession, user: User) -> str:
             customer_email=None if customer_id else user.email,
             client_reference_id=str(user.id),
             metadata={"user_id": str(user.id), "price_id": settings.stripe_price_id},
-        )
+        ))
     except stripe.StripeError:
         raise HTTPException(status_code=502, detail="Could not open checkout. Retry or contact support")
     session_id = session.get("id")
@@ -222,6 +225,7 @@ async def handle_stripe_webhook(db: AsyncSession, request: Request) -> dict[str,
         event = stripe.Webhook.construct_event(payload, signature, settings.stripe_webhook_secret)
     except Exception:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Stripe signature")
+    event = as_dict(event)
 
     event_id = event.get("id")
     event_type = event.get("type")
@@ -235,10 +239,16 @@ async def handle_stripe_webhook(db: AsyncSession, request: Request) -> dict[str,
     data = event.get("data", {}).get("object", {})
     outcome = "ignored"
     reason = None
-    if event_type == "checkout.session.completed":
+    from app.services import domain_billing  # imports this module
+
+    if event_type in DOMAIN_PAID_EVENTS and domain_billing.is_domain_session(data):
+        outcome, reason = await domain_billing.apply_paid_session(db, data)
+    elif event_type == "checkout.session.completed":
         outcome, reason = await _apply_checkout_completed(db, data)
     elif event_type in SUPPORTED_NON_PAYMENT_EVENTS:
-        await _mark_non_payment_event(db, data, SUPPORTED_NON_PAYMENT_EVENTS[event_type])
+        state = SUPPORTED_NON_PAYMENT_EVENTS[event_type]
+        if not await domain_billing.mark_non_payment(db, data, state):
+            await _mark_non_payment_event(db, data, state)
         outcome = "ignored"
     # Subscription events are intentionally only recorded as ignored. They are
     # not part of the one-time Cloud access flow.
