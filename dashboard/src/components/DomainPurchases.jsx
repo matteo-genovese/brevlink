@@ -22,7 +22,7 @@ import useResource from '../hooks/useResource';
 
 const STATUS_TEXT = {
   paid: 'Paid',
-  pending: 'Waiting for payment confirmation',
+  pending: 'Not paid yet',
   unpaid: 'Payment processing',
   failed: 'Payment failed',
   expired: 'Checkout expired',
