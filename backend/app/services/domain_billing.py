@@ -12,14 +12,15 @@ from datetime import UTC, datetime, timedelta
 
 import stripe
 from fastapi import HTTPException, status
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models.billing import DomainPurchase
+from app.models.billing import DomainPurchase, DomainReservation
 from app.models.domain import Domain
 from app.models.user import User
 from app.schemas.billing import DomainPurchaseOut
+from app.services import domain_reservations
 from app.services.billing import _lock_checkout_guard as lock_checkout_guard  # shared per-account lock
 from app.services.billing import has_cloud_entitlement
 from app.services.stripe_objects import as_dict
@@ -74,8 +75,9 @@ async def create_checkout(db: AsyncSession, user: User, domain_name: str) -> str
         raise HTTPException(status_code=409, detail="Domain checkout is only available in Cloud mode")
     if not is_configured():
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Domain checkout is not configured")
-    # Same per-account lock as the Cloud checkout and the webhook.
+    # Lock order always: per-account guard first, then domain name.
     await lock_checkout_guard(db, user.id)
+    await domain_reservations.lock_name(db, domain_name)
     await _ensure_purchasable(db, user, domain_name)
     stripe.api_key = settings.stripe_secret_key
 
@@ -89,15 +91,24 @@ async def create_checkout(db: AsyncSession, user: User, domain_name: str) -> str
         url = _reusable_session_url(purchase)
         if url:
             return url
+        if not await domain_reservations.release(db, purchase.id, "expired"):
+            raise HTTPException(status_code=409, detail="Payment is awaiting confirmation. Refresh; do not pay again")
+        purchase = None
+    elif purchase is not None and domain_reservations.is_orphan_expired(purchase):
+        if not await domain_reservations.release(db, purchase.id, "expired"):
+            raise HTTPException(status_code=409, detail="Payment is awaiting confirmation. Refresh; do not pay again")
         purchase = None
     if purchase is None:
+        await domain_reservations.ensure_not_held(db, user.id, domain_name)
         purchase = DomainPurchase(
             user_id=user.id, domain_name=domain_name,
             stripe_price_id=settings.stripe_domain_price_id, status="pending",
         )
         db.add(purchase)
-        # Persist the attempt before calling Stripe: a retry after a crash
-        # reuses the same idempotency key instead of opening a second payment.
+        await db.flush()
+        db.add(DomainReservation(domain_name=domain_name, user_id=user.id, purchase_id=purchase.id))
+        # Persist the attempt and reservation together before calling Stripe: a
+        # retry after a crash reuses the same idempotency key and keeps the hold.
         await db.commit()
         await lock_checkout_guard(db, user.id)
         purchase = await db.get(DomainPurchase, purchase.id, populate_existing=True)
@@ -156,9 +167,11 @@ def _reusable_session_url(purchase: DomainPurchase) -> str | None:
     if existing.get("payment_status") == "paid" or existing.get("status") == "complete":
         raise HTTPException(status_code=409, detail="Payment is awaiting confirmation. Refresh; do not pay again")
     if existing.get("status") == "expired":
-        purchase.status = "expired"
         return None
-    return existing.get("url") or purchase.checkout_url
+    url = existing.get("url") or purchase.checkout_url
+    if not url:
+        raise HTTPException(status_code=409, detail="Checkout is awaiting confirmation. Contact support")
+    return url
 
 
 async def apply_paid_session(db: AsyncSession, session) -> tuple[str, str | None]:
@@ -167,10 +180,18 @@ async def apply_paid_session(db: AsyncSession, session) -> tuple[str, str | None
     if reason:
         return "rejected", reason
     if session.get("payment_status") != "paid":
+        purchase.stripe_checkout_session_id = session["id"]
         if purchase.status == "pending":
             purchase.status = "unpaid"
         await db.flush()
         return "ignored", "checkout session was not paid"
+    reservation = await db.get(DomainReservation, purchase.domain_name, populate_existing=True)
+    if reservation is None or reservation.purchase_id != purchase.id or reservation.user_id != purchase.user_id:
+        return "rejected", "domain reservation does not match purchase"
+    owner_id = await db.scalar(select(Domain.user_id).where(Domain.domain == purchase.domain_name))
+    if owner_id is not None and owner_id != purchase.user_id:
+        return "rejected", "domain is already registered by another account"
+    purchase.stripe_checkout_session_id = session["id"]
     purchase.status = "paid"
     purchase.paid_at = purchase.paid_at or datetime.now(UTC)
     purchase.stripe_payment_intent_id = session.get("payment_intent") or purchase.stripe_payment_intent_id
@@ -204,7 +225,12 @@ async def _matching_purchase(db: AsyncSession, session) -> tuple[DomainPurchase 
     if purchase.user_id != user_id:
         return None, "existing purchase identity does not match event"
     await lock_checkout_guard(db, user_id)
-    purchase = await db.get(DomainPurchase, purchase_id, populate_existing=True)
+    purchase = await db.scalar(
+        select(DomainPurchase)
+        .where(DomainPurchase.id == purchase_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if purchase is None:
         return None, "purchase does not exist"
     if purchase.user_id != user_id or purchase.domain_name != metadata.get("domain"):
@@ -216,21 +242,28 @@ async def _matching_purchase(db: AsyncSession, session) -> tuple[DomainPurchase 
         return None, "Checkout line item price does not match the order"
     if purchase.stripe_checkout_session_id not in (None, session["id"]):
         return None, "checkout session does not match purchase"
-    purchase.stripe_checkout_session_id = session["id"]
     return purchase, None
 
 
-async def mark_non_payment(db: AsyncSession, obj, state: str) -> bool:
+async def mark_non_payment(db: AsyncSession, event_type: str, obj, state: str) -> bool:
     """Record a failed or expired attempt. Returns False when it is not a domain purchase."""
-    purchase_id = None
-    for column, value in ((DomainPurchase.stripe_checkout_session_id, obj.get("id")),
-                          (DomainPurchase.stripe_payment_intent_id, obj.get("payment_intent") or obj.get("id"))):
-        if value and purchase_id is None:
-            purchase_id = await db.scalar(select(DomainPurchase.id).where(column == value))
+    if event_type == "payment_intent.payment_failed":
+        if is_domain_session(obj):
+            return True
+        pi_id = obj.get("payment_intent") or obj.get("id")
+        return bool(pi_id and await db.scalar(
+            select(DomainPurchase.id).where(DomainPurchase.stripe_payment_intent_id == pi_id)
+        ))
+    if event_type not in {"checkout.session.expired", "checkout.session.async_payment_failed"}:
+        return False
+    session_id = obj.get("id")
+    if not session_id:
+        return False
+    purchase_id = await db.scalar(
+        select(DomainPurchase.id).where(DomainPurchase.stripe_checkout_session_id == session_id)
+    )
     if purchase_id is None:
         return False
-    # One conditional UPDATE: a success committed concurrently is never overwritten.
-    await db.execute(update(DomainPurchase).where(
-        DomainPurchase.id == purchase_id, DomainPurchase.status != "paid"
-    ).values(status=state, updated_at=datetime.now(UTC)))
+    if obj.get("payment_status") != "paid":
+        await domain_reservations.release(db, purchase_id, state)
     return True

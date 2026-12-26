@@ -32,6 +32,8 @@ def upgrade():
 
 
 def downgrade():
+    if op.get_bind().execute(sa.text("SELECT 1 FROM domain_purchases LIMIT 1")).first() is not None:
+        raise RuntimeError("roll back by emptying STRIPE_DOMAIN_PRICE_ID; paid data present")
     op.drop_index("ix_domain_purchases_status", table_name="domain_purchases")
     op.drop_index("ix_domain_purchases_user_domain", table_name="domain_purchases")
     op.drop_table("domain_purchases")

@@ -19,7 +19,7 @@ from app.models.domain import Domain, DomainMember
 from app.models.link import Link
 from app.models.user import User
 from app.schemas.domain import DomainCreate, DomainDeletionImpact, DomainOut
-from app.services import cloudflare, domain_billing
+from app.services import cloudflare, domain_billing, domain_reservations
 from app.services.billing import user_has_cloud_entitlement
 
 logger = logging.getLogger(__name__)
@@ -29,6 +29,9 @@ async def create_domain(db: AsyncSession, user: User, body: DomainCreate) -> Dom
     """Add a custom domain for a user. Raises 409 if already taken."""
     domain_name = body.domain.lower().strip()
     await _ensure_domain_entitlement(db, user, domain_name)
+    if settings.cloud_mode:
+        await domain_reservations.lock_name(db, domain_name)
+        await domain_reservations.ensure_not_held(db, user.id, domain_name)
     if domain_name == settings.default_domain:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

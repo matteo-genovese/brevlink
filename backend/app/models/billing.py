@@ -82,6 +82,24 @@ class DomainPurchase(Base):
     )
 
 
+class DomainReservation(Base):
+    """Exclusive hold on a custom domain name while a purchase is open or paid."""
+
+    __tablename__ = "domain_reservations"
+    __table_args__ = (Index("ix_domain_reservations_user_id", "user_id"),)
+
+    domain_name: Mapped[str] = mapped_column(String(256), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    purchase_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("domain_purchases.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
+    )
+
+
 class CloudEntitlement(Base):
     """Durable access granted by a successful one-time Cloud purchase."""
 

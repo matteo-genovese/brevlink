@@ -247,7 +247,7 @@ async def handle_stripe_webhook(db: AsyncSession, request: Request) -> dict[str,
         outcome, reason = await _apply_checkout_completed(db, data)
     elif event_type in SUPPORTED_NON_PAYMENT_EVENTS:
         state = SUPPORTED_NON_PAYMENT_EVENTS[event_type]
-        if not await domain_billing.mark_non_payment(db, data, state):
+        if not await domain_billing.mark_non_payment(db, event_type, data, state):
             await _mark_non_payment_event(db, data, state)
         outcome = "ignored"
     # Subscription events are intentionally only recorded as ignored. They are
