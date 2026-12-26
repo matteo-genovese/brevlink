@@ -222,6 +222,17 @@ export async function createCheckoutSession() {
   return request('/billing/checkout', { method: 'POST' });
 }
 
+export async function createDomainCheckout(domain) {
+  return request('/billing/domain-checkout', {
+    method: 'POST',
+    body: JSON.stringify({ domain }),
+  });
+}
+
+export async function getDomainPurchases() {
+  return request('/billing/domain-purchases');
+}
+
 export async function getAdminUsers(params = {}) {
   return request(`/admin/users?${new URLSearchParams(params)}`);
 }

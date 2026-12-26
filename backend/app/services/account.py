@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.security import verify_password
 from app.models.auth import AuthToken, Session
 from app.models.api_key import APIKey
-from app.models.billing import AdminAction, CheckoutGuard, CloudEntitlement, CloudPurchase
+from app.models.billing import AdminAction, CheckoutGuard, CloudEntitlement, CloudPurchase, DomainPurchase, DomainReservation
 from app.models.domain import Domain, DomainMember
 from app.models.link import Link
 from app.models.link_stats import LinkClickDaily, LinkClickEvent
@@ -117,10 +117,15 @@ async def delete_account(db: AsyncSession, user, body):
     await db.execute(delete(LinkClickDaily).where(LinkClickDaily.link_id.in_(link_ids)))
     await db.execute(delete(Link).where(Link.id.in_(link_ids)))
     await db.execute(delete(Domain).where(Domain.user_id == user.id))
-    for model in (APIKey, Session, AuthToken, CheckoutGuard, CloudEntitlement):
+    for model in (APIKey, Session, AuthToken, CheckoutGuard, CloudEntitlement, DomainReservation):
         await db.execute(delete(model).where(model.user_id == user.id))
-    purchases = (await db.scalars(select(CloudPurchase).where(CloudPurchase.user_id == user.id))).all()
+    purchases = [
+        *(await db.scalars(select(CloudPurchase).where(CloudPurchase.user_id == user.id))).all(),
+        *(await db.scalars(select(DomainPurchase).where(DomainPurchase.user_id == user.id))).all(),
+    ]
     for purchase in purchases:
+        if isinstance(purchase, DomainPurchase):
+            purchase.checkout_url = None
         purchase.user_id = None
         purchase.stripe_customer_id = None
         purchase.stripe_payment_intent_id = None

@@ -39,7 +39,7 @@ function memberStatus(member) {
   return 'Waiting for the invitation to be accepted';
 }
 
-export default function DomainPanel({ domains, onChange, onDeleted }) {
+export default function DomainPanel({ domains, onChange, onDeleted, onPaymentRequired }) {
   const [domain, setDomain] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -94,6 +94,7 @@ export default function DomainPanel({ domains, onChange, onDeleted }) {
       setDomain('');
     } catch (err) {
       setError(err.message);
+      if (err.status === 402) onPaymentRequired?.(domain.trim().toLowerCase());
     } finally {
       setLoading(false);
     }

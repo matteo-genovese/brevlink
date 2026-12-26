@@ -18,7 +18,18 @@ class BillingStatus(BaseModel):
     billing_type: str = "none"
     cloud_mode: bool
     included_custom_domains: int
+    # True when this deployment sells single hosted domains through Stripe.
+    domain_checkout_available: bool = False
 
 
 class CheckoutSessionResponse(BaseModel):
     url: str
+
+
+class DomainPurchaseOut(BaseModel):
+    id: str
+    domain: str
+    status: str
+    paid_at: datetime | None
+    created_at: datetime
+    domain_added: bool

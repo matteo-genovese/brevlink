@@ -206,6 +206,9 @@ this repository. The future test/live webhook endpoint is
 `POST /api/v1/billing/webhook`, with its signing secret configured separately.
 The endpoint grants persistent Cloud access only after a signed paid checkout
 event; no billing portal, renewal, or subscription webhook flow is configured.
+Cloud can also sell a single hosted custom domain as a one-time purchase
+(`STRIPE_DOMAIN_PRICE_ID`, see [hosted-domain-purchase.md](hosted-domain-purchase.md));
+it is off unless that Price is set and never applies to self-hosted deployments.
 Stripe is not configured by the repository's default setup. Transactional email
 is also not configured by default (`EMAIL_PROVIDER=none`); an operator that
 enables SMTP or an API adapter must add the provider to its own data map and

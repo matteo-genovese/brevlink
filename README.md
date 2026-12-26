@@ -279,6 +279,8 @@ rate-limit implementation behind the same abstraction.
 | `STRIPE_PRICE_ID` | no | Stripe one-time Price for Brev Cloud; create it as a one-time Price in the Stripe Dashboard |
 | `STRIPE_SUCCESS_URL` | no | Checkout success redirect |
 | `STRIPE_CANCEL_URL` | no | Checkout cancel redirect |
+| `STRIPE_DOMAIN_PRICE_ID` | no | Cloud only: one-time Stripe Price for a single hosted custom domain; empty disables it. See [docs/hosted-domain-purchase.md](docs/hosted-domain-purchase.md) |
+| `STRIPE_DOMAIN_SUCCESS_URL` / `STRIPE_DOMAIN_CANCEL_URL` | no | Redirects for the domain checkout (default: dashboard domains page) |
 
 Stripe Cloud is deliberately prepared as a one-time payment only. The backend
 uses `mode=payment` and grants persistent Cloud access only after a signed
