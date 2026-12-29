@@ -127,6 +127,8 @@ export default function Login() {
         </FormStack>
 
         <AuthFooter>
+          <Link to="/reset-password">Forgot password?</Link>
+          <br />
           No account yet? <Link to="/register">Create one</Link>
         </AuthFooter>
       </AuthCard>
