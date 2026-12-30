@@ -108,7 +108,7 @@ Requirements: Docker and Docker Compose.
 
 ```bash
 git clone https://github.com/matteo-genovese/brevlink.git
-cd brev
+cd brevlink
 cp .env.example .env
 ```
 
@@ -132,6 +132,29 @@ DOCS_ENABLED=true
 CORS_ORIGINS=["http://localhost"]
 ```
 
+Registration is disabled until you configure email. With the `.env.example`
+defaults (`EMAIL_PROVIDER=none` and empty `FRONTEND_VERIFICATION_URL` /
+`FRONTEND_PASSWORD_RESET_URL`) Brev starts and serves redirects, but
+registration, verification resend, and password recovery fail closed with
+HTTP 503: the backend never simulates email delivery. To let people register,
+set the two frontend URLs to real dashboard routes and configure an email
+provider:
+
+```env
+FRONTEND_VERIFICATION_URL=http://localhost/app/verify-email
+FRONTEND_PASSWORD_RESET_URL=http://localhost/app/reset-password
+EMAIL_PROVIDER=smtp
+EMAIL_FROM=brev@example.com
+SMTP_HOST=mail.example.net
+SMTP_PORT=587
+SMTP_STARTTLS=true
+```
+
+Or set `EMAIL_PROVIDER=api` with a generic HTTP endpoint
+(`EMAIL_API_URL` and `EMAIL_API_TOKEN`). Keep `EMAIL_PROVIDER=none` only when
+you do not need new registrations. The full production checklist is in
+[docs/self-hosting.md](docs/self-hosting.md).
+
 Start Brev:
 
 ```bash
@@ -145,7 +168,8 @@ Then open:
 - API docs, only when `DOCS_ENABLED=true`: `http://localhost/docs`
 - Landing: `http://localhost/`
 
-The first registered user becomes the admin.
+Once registration is enabled (see "Registration is disabled until you
+configure email" above), the first registered user becomes the admin.
 
 For a fuller production checklist, see [docs/self-hosting.md](docs/self-hosting.md).
 
