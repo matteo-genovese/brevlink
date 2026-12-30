@@ -31,7 +31,7 @@ Caddy routes:
 
 ```bash
 git clone https://github.com/matteo-genovese/brevlink.git
-cd brev
+cd brevlink
 cp .env.example .env
 ```
 
@@ -68,8 +68,8 @@ DOCS_ENABLED=false
 CORS_ORIGINS=["https://links.example.com"]
 CNAME_TARGET=links.example.com.
 APP_BASE_URL=https://links.example.com
-FRONTEND_VERIFICATION_URL=https://links.example.com/REPLACE_WITH_EXISTING_VERIFICATION_ROUTE
-FRONTEND_PASSWORD_RESET_URL=https://links.example.com/REPLACE_WITH_EXISTING_RESET_ROUTE
+FRONTEND_VERIFICATION_URL=https://links.example.com/app/verify-email
+FRONTEND_PASSWORD_RESET_URL=https://links.example.com/app/reset-password
 EMAIL_PROVIDER=smtp
 EMAIL_FROM=noreply@links.example.com
 SMTP_HOST=mail.example.net
@@ -88,6 +88,8 @@ delivery is injected by the backend test suite and cannot be enabled through an
 environment variable.
 The two `FRONTEND_*_URL` values must be real routes implemented by the
 deployed frontend; the backend does not assume or create dashboard routes.
+The dashboard shipped in this repository implements them at `/app/verify-email`
+and `/app/reset-password`, which is what the example above points to.
 Links carry the single-use token in a URL fragment. The frontend must POST it
 to the documented API endpoints. `GET` on either API endpoint is a read-only
 bootstrap validation and does not consume the token.
